@@ -99,7 +99,7 @@ type RegistrationFormData = z.infer<typeof registrationSchema>
 export function JobSeekerRegistrationForm() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
-  const [submittedMobile, setSubmittedMobile] = useState("")
+  const [submittedEmail, setSubmittedEmail] = useState("")
   const [currentStep, setCurrentStep] = useState(1)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [sameAsPermament, setSameAsPermanent] = useState(false)
@@ -197,8 +197,13 @@ export function JobSeekerRegistrationForm() {
       if (res.ok && data.success) {
         setOtpSent(true)
         setOtpValue("")
-        setOtpCooldown(45)
+        setOtpCooldown(30)
         setOtpMessage(data.message || "OTP sent! Check your Inbox or Spam folder.")
+      } else if (res.status === 429 && data.cooldownActive) {
+        setOtpSent(true)
+        setOtpCooldown(Number(data.retryAfterSeconds) || 30)
+        setOtpError(null)
+        setOtpMessage(data.message || "OTP already sent! Please check your email and enter it below.")
       } else {
         setOtpError(data.message || "Failed to send OTP. Please check your email address.")
       }
@@ -308,6 +313,12 @@ export function JobSeekerRegistrationForm() {
       return;
     }
 
+    if (currentStep === 1 && !resumeFile) {
+      setResumeError("Please upload your CV / Resume (PDF, DOC, or DOCX · Max 5MB).");
+      document.getElementById("resumeUploadSection")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+
     setCurrentStep(currentStep + 1);
   }
 
@@ -316,6 +327,13 @@ export function JobSeekerRegistrationForm() {
       setCurrentStep(1)
       setOtpError("Please verify your email address with OTP before submitting registration.")
       setSubmitError("Email verification is required to complete registration.")
+      return
+    }
+
+    if (!resumeFile) {
+      setCurrentStep(1)
+      setResumeError("Please upload your CV / Resume (PDF, DOC, or DOCX · Max 5MB).")
+      setSubmitError("CV / Resume upload is required to complete registration.")
       return
     }
 
@@ -329,9 +347,7 @@ export function JobSeekerRegistrationForm() {
         formData.append(key, key === "email" ? String(value).trim().toLowerCase() : String(value))
       })
       formData.append("emailVerificationToken", emailVerificationToken)
-      if (resumeFile) {
-        formData.append("resume", resumeFile)
-      }
+      formData.append("resume", resumeFile)
 
       const response = await fetch("/api/register", {
         method: "POST",
@@ -378,8 +394,8 @@ export function JobSeekerRegistrationForm() {
         setOtpMessage(null)
         setOtpError(null)
         if (fileInputRef.current) fileInputRef.current.value = ""
-        setSubmittedMobile(data.mobileNumber)
-        localStorage.setItem("acs_track_mobile", data.mobileNumber)
+        setSubmittedEmail(data.email.trim().toLowerCase())
+        localStorage.removeItem("acs_track_mobile")
         setIsSubmitted(true);
       } else {
         const msg = result.message || "Failed to register. Please try again."
@@ -387,6 +403,9 @@ export function JobSeekerRegistrationForm() {
           handleChangeEmail()
           setCurrentStep(1)
           setOtpError(msg)
+        } else if (/resume|cv/i.test(msg)) {
+          setCurrentStep(1)
+          setResumeError(msg)
         }
         setSubmitError(msg);
       }
@@ -400,23 +419,26 @@ export function JobSeekerRegistrationForm() {
 
   if (isSubmitted) {
     return (
-      <Card className="border-2 border-primary/20 shadow-xl overflow-hidden">
-        <div className="bg-primary/5 p-8 flex flex-col items-center justify-center text-center border-b">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+      <Card className="border-2 border-amber-500/30 shadow-xl overflow-hidden">
+        <div className="bg-amber-500/5 p-6 sm:p-8 flex flex-col items-center justify-center text-center border-b">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
             <CheckCircle className="h-10 w-10" />
           </div>
-          <h3 className="text-2xl font-bold text-foreground">Registration Successful!</h3>
-          <p className="mt-2 max-w-lg text-muted-foreground text-sm">
-            Thank you for registering with ACS HR Services. Your profile has been added to our active placement database with verified status.
+          <h3 className="text-2xl font-bold text-foreground">Registration Submitted!</h3>
+          <p className="mt-2 max-w-lg text-muted-foreground text-sm leading-relaxed">
+            Thank you for registering with ACS HR Services. Our team is verifying your submitted ₹1,000 payment (UTR) against our bank/UPI statement. <strong className="text-foreground">Fee verification takes a little time</strong> — once verified, you will receive an email acknowledgement and your next stages will be visible in the Live Tracking Portal.
           </p>
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-4 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-            ₹1,000 Registration Verified • Active Search
+          <p className="mt-2 max-w-lg text-xs text-muted-foreground">
+            If your UTR / payment does not match, an acknowledgement email will be sent to you with instructions.
+          </p>
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-amber-500/10 px-4 py-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 border border-amber-500/30">
+            ⏳ Fee Verification Pending • Check Track Portal for Updates
           </div>
         </div>
 
         <CardContent className="flex flex-col sm:flex-row items-center justify-center gap-4 py-8 px-6 bg-card">
           <Button asChild size="lg" className="w-full sm:w-auto font-semibold">
-            <Link href={`/track?mobile=${encodeURIComponent(submittedMobile)}`}>
+            <Link href={`/track?email=${encodeURIComponent(submittedEmail)}`}>
               Track Your Application Live 🚀
             </Link>
           </Button>
@@ -783,13 +805,17 @@ export function JobSeekerRegistrationForm() {
                   )}
                 </div>
 
-                {/* CV / Resume Upload */}
-                <div className="space-y-2">
-                  <Label htmlFor="resumeUpload">Upload CV / Resume <span className="text-muted-foreground font-normal">(Optional — PDF, DOC, DOCX · Max 5MB)</span></Label>
+                {/* CV / Resume Upload (Required) */}
+                <div id="resumeUploadSection" className="space-y-2">
+                  <Label htmlFor="resumeUpload">Upload CV / Resume * <span className="text-muted-foreground font-normal">(Required — PDF, DOC, DOCX · Max 5MB)</span></Label>
                   <div
                     onClick={() => fileInputRef.current?.click()}
                     className={`relative flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors
-                      ${resumeFile ? "border-primary/50 bg-primary/5" : "border-border hover:border-primary/40 hover:bg-secondary/30"}
+                      ${resumeFile
+                        ? "border-primary/50 bg-primary/5"
+                        : resumeError
+                          ? "border-destructive bg-destructive/5"
+                          : "border-border hover:border-primary/40 hover:bg-secondary/30"}
                     `}
                   >
                     <input

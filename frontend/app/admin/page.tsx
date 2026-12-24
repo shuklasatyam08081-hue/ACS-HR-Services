@@ -53,10 +53,15 @@ import {
   Inbox,
   UserCheck,
   TrendingUp,
-  DollarSign
+  DollarSign,
+  XCircle,
+  Copy,
+  Check
 } from "lucide-react"
 
 const STATUS_OPTIONS = [
+  "Payment Verification Pending",
+  "Payment Rejected / UTR Mismatch",
   "Registered & Verified",
   "Screened & Matched",
   "Resume Shared with Company",
@@ -96,8 +101,15 @@ export default function MasterAdminDashboard() {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false)
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false)
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false)
   const [updateLoading, setUpdateLoading] = useState(false)
   const [statusSuccessMsg, setStatusSuccessMsg] = useState("")
+
+  // Payment / UTR Verification Modal State
+  const [paymentNote, setPaymentNote] = useState("")
+  const [paymentActionLoading, setPaymentActionLoading] = useState<"verify" | "reject" | null>(null)
+  const [paymentActionResult, setPaymentActionResult] = useState<{ type: "verify" | "reject"; message: string } | null>(null)
+  const [copiedUtr, setCopiedUtr] = useState(false)
 
   // Candidate Status Edit Form
   const [editStatus, setEditStatus] = useState("")
@@ -347,6 +359,53 @@ export default function MasterAdminDashboard() {
     setIsProfileModalOpen(true)
   }
 
+  // Open Payment / UTR Verification Modal
+  const openPaymentModal = (cand: any) => {
+    setSelectedCandidate(cand)
+    setPaymentNote(cand.paymentNote || "")
+    setPaymentActionResult(null)
+    setCopiedUtr(false)
+    setIsPaymentModalOpen(true)
+  }
+
+  // Copy UTR helper
+  const handleCopyUtr = async (utr: string) => {
+    try {
+      await navigator.clipboard.writeText(utr)
+      setCopiedUtr(true)
+      setTimeout(() => setCopiedUtr(false), 1800)
+    } catch (e) {
+      console.error("Failed to copy UTR:", e)
+    }
+  }
+
+  // Admin verify or reject candidate payment / UTR
+  const handleVerifyPayment = async (action: "verify" | "reject") => {
+    if (!selectedCandidate) return
+    setPaymentActionLoading(action)
+    setPaymentActionResult(null)
+    try {
+      const res = await fetch(`/api/admin/candidates/${selectedCandidate._id}/verify-payment`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, note: paymentNote }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success && data.candidate) {
+        setCandidates(prev => prev.map(c => c._id === selectedCandidate._id ? data.candidate : c))
+        setSelectedCandidate(data.candidate)
+        setPaymentActionResult({ type: action, message: data.message })
+      } else {
+        alert(data.message || "Failed to update payment verification.")
+      }
+    } catch (err) {
+      console.error("Payment verification error:", err)
+      alert("Error connecting to server while verifying payment.")
+    } finally {
+      setPaymentActionLoading(null)
+    }
+  }
+
   // Apply Quick Status Template
   const applyPreset = (presetType: "shared" | "shortlisted" | "interview" | "selected") => {
     if (presetType === "shared") {
@@ -498,8 +557,12 @@ export default function MasterAdminDashboard() {
       `"${(c.permanentAddress || "").replace(/"/g, '""')}"`,
       `"${(c.currentAddress || "").replace(/"/g, '""')}"`,
       `="${c.transactionId || ""}"`,
-      "Rs. 1000 Paid & Verified",
-      `"${c.applicationStatus || "Registered & Verified"}"`,
+      c.paymentStatus === "verified"
+        ? "Rs. 1000 Verified"
+        : c.paymentStatus === "rejected"
+          ? "Payment Rejected / UTR Mismatch"
+          : "Pending Verification",
+      `"${c.applicationStatus || "Payment Verification Pending"}"`,
       `"${(c.statusNote || "").replace(/"/g, '""')}"`,
       c.interviewDate || "",
       c.interviewTime || "",
@@ -632,15 +695,21 @@ export default function MasterAdminDashboard() {
     )
   })
 
-  // Stats Counters
+  // Stats Counters (ONLY count admin-verified payments in Fee Verified revenue!)
   const totalCandidates = candidates.length
-  const totalRevenue = totalCandidates * 1000
+  const verifiedPaymentsCount = candidates.filter(c => c.paymentStatus === "verified").length
+  const pendingPaymentsCount = candidates.filter(c => !c.paymentStatus || c.paymentStatus === "pending").length
+  const totalRevenue = verifiedPaymentsCount * 1000
   const resumesForwarded = candidates.filter(c => c.applicationStatus === "Resume Shared with Company").length
   const interviewsCount = candidates.filter(c => c.applicationStatus === "Interview Scheduled" || c.interviewDate).length
 
   // Get status color tag
   const getCandidateBadgeStyle = (status: string) => {
     switch (status) {
+      case "Payment Rejected / UTR Mismatch":
+        return "bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30"
+      case "Payment Verification Pending":
+        return "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
       case "Selected / Offer Released":
         return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
       case "Interview Scheduled":
@@ -945,6 +1014,12 @@ export default function MasterAdminDashboard() {
               <h3 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums">
                 ₹{totalRevenue.toLocaleString("en-IN")}
               </h3>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-0.5 font-medium">
+                {verifiedPaymentsCount} verified
+                {pendingPaymentsCount > 0 ? (
+                  <span className="text-amber-600 dark:text-amber-400"> • {pendingPaymentsCount} pending</span>
+                ) : null}
+              </p>
             </CardContent>
           </Card>
 
@@ -1087,8 +1162,21 @@ export default function MasterAdminDashboard() {
                                 {cand.fullName}
                               </span>
                               <Badge variant="outline" className={`border ${badgeClass} text-xs font-semibold py-0.5 px-2.5`}>
-                                {cand.applicationStatus || "Registered & Verified"}
+                                {cand.applicationStatus || "Payment Verification Pending"}
                               </Badge>
+                              {cand.paymentStatus === "verified" ? (
+                                <Badge variant="outline" className="text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
+                                  <ShieldCheck className="h-3 w-3" /> Fee Verified
+                                </Badge>
+                              ) : cand.paymentStatus === "rejected" ? (
+                                <Badge variant="outline" className="text-[11px] font-semibold bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30 gap-1">
+                                  <XCircle className="h-3 w-3" /> UTR Mismatch
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[11px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30 gap-1">
+                                  <Clock className="h-3 w-3" /> Fee Pending
+                                </Badge>
+                              )}
                               <Badge variant="outline" className="text-xs bg-secondary">
                                 {cand.jobPreference}
                               </Badge>
@@ -1125,7 +1213,28 @@ export default function MasterAdminDashboard() {
                           </div>
 
                           {/* Action Buttons */}
-                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <Button
+                              variant={cand.paymentStatus === "verified" ? "outline" : "default"}
+                              size="sm"
+                              onClick={() => openPaymentModal(cand)}
+                              className={`text-xs h-9 px-3 gap-1 font-semibold ${
+                                cand.paymentStatus === "verified"
+                                  ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10"
+                                  : cand.paymentStatus === "rejected"
+                                    ? "bg-red-600 hover:bg-red-700 text-white"
+                                    : "bg-amber-500 hover:bg-amber-600 text-white"
+                              }`}
+                              title="Verify UTR and send payment acknowledgement"
+                            >
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              {cand.paymentStatus === "verified"
+                                ? "Fee Verified"
+                                : cand.paymentStatus === "rejected"
+                                  ? "Review UTR"
+                                  : "Verify UTR"}
+                            </Button>
+
                             <Button
                               variant="outline"
                               size="sm"
@@ -1363,9 +1472,19 @@ export default function MasterAdminDashboard() {
                         Complete records retrieved from MongoDB Atlas
                       </DialogDescription>
                     </div>
-                    <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-bold">
-                      ₹1,000 Verified
-                    </Badge>
+                    {selectedCandidate?.paymentStatus === "verified" ? (
+                      <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-bold">
+                        ₹1,000 Verified
+                      </Badge>
+                    ) : selectedCandidate?.paymentStatus === "rejected" ? (
+                      <Badge variant="outline" className="bg-red-500/10 text-red-600 border-red-500/30 font-bold">
+                        UTR Mismatch
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 font-bold">
+                        Verification Pending
+                      </Badge>
+                    )}
                   </div>
                 </DialogHeader>
 
@@ -1518,6 +1637,166 @@ export default function MasterAdminDashboard() {
                     Close
                   </Button>
                 </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            {/* VERIFY UTR / PAYMENT MODAL */}
+            <Dialog open={isPaymentModalOpen} onOpenChange={setIsPaymentModalOpen}>
+              <DialogContent className="max-w-lg">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 text-xl font-bold">
+                    <ShieldCheck className="h-5 w-5 text-primary" /> Verify Payment & UTR
+                  </DialogTitle>
+                  <DialogDescription>
+                    Cross-check this 12-digit UTR with your bank/UPI statement before marking fee as verified. An acknowledgement email is automatically sent to the candidate.
+                  </DialogDescription>
+                </DialogHeader>
+
+                {selectedCandidate && (
+                  <div className="space-y-4 pt-1">
+                    {/* Candidate & Amount summary */}
+                    <div className="rounded-xl border bg-secondary/40 p-4 space-y-2 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-foreground">{selectedCandidate.fullName}</span>
+                        <span className="font-extrabold text-emerald-600 dark:text-emerald-400">₹1,000</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground break-all">
+                        📞 {selectedCandidate.mobileNumber} • ✉️ {selectedCandidate.email}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-background border px-3 py-2 mt-2">
+                        <div className="min-w-0">
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold block">
+                            Submitted UTR / Transaction ID
+                          </span>
+                          <span className="font-mono font-bold text-base text-foreground tracking-wider">
+                            {selectedCandidate.transactionId || "N/A"}
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleCopyUtr(selectedCandidate.transactionId || "")}
+                          className="shrink-0 h-8 text-xs gap-1"
+                        >
+                          {copiedUtr ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copiedUtr ? "Copied" : "Copy"}
+                        </Button>
+                      </div>
+                      <div className="flex items-center justify-between text-xs pt-1">
+                        <span className="text-muted-foreground">Current Payment Status:</span>
+                        <span className={`font-bold ${
+                          selectedCandidate.paymentStatus === "verified"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : selectedCandidate.paymentStatus === "rejected"
+                              ? "text-red-600 dark:text-red-400"
+                              : "text-amber-600 dark:text-amber-400"
+                        }`}>
+                          {selectedCandidate.paymentStatus === "verified"
+                            ? "✓ Verified"
+                            : selectedCandidate.paymentStatus === "rejected"
+                              ? "✕ Rejected / UTR Mismatch"
+                              : "⏳ Pending Verification"}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Quick mismatch reasons */}
+                    <div className="space-y-1.5">
+                      <Label className="text-xs text-muted-foreground uppercase tracking-wider font-bold">
+                        Quick Rejection Reasons
+                      </Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          "UTR not found in bank/UPI statement",
+                          "Payment amount mismatch (not ₹1,000)",
+                          "Invalid or fake UTR number submitted",
+                        ].map((reason) => (
+                          <Button
+                            key={reason}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="text-[11px] h-7"
+                            onClick={() => setPaymentNote(reason)}
+                          >
+                            {reason}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Optional note / reason */}
+                    <div className="space-y-1.5">
+                      <Label htmlFor="paymentVerificationNote" className="font-semibold text-sm">
+                        Note / Reason (Included in Email Acknowledgement)
+                      </Label>
+                      <Textarea
+                        id="paymentVerificationNote"
+                        name="paymentNote"
+                        rows={3}
+                        placeholder="Optional confirmation note or mismatch reason shown to the candidate..."
+                        value={paymentNote}
+                        onChange={(e) => setPaymentNote(e.target.value)}
+                      />
+                    </div>
+
+                    {/* Action result banner */}
+                    {paymentActionResult && (
+                      <div className={`rounded-lg border p-3 text-xs font-medium space-y-2 ${
+                        paymentActionResult.type === "verify"
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                          : "bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300"
+                      }`}>
+                        <p className="font-semibold">{paymentActionResult.message}</p>
+                        <a
+                          href={`https://wa.me/91${(selectedCandidate.mobileNumber || "").replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(
+                            paymentActionResult.type === "verify"
+                              ? `Hello ${selectedCandidate.fullName}, your ₹1,000 registration payment (UTR: ${selectedCandidate.transactionId}) has been RECEIVED & VERIFIED by ACS HR Services! Track your live placement status here: https://acshrservices.in/track?email=${encodeURIComponent(selectedCandidate.email || "")}`
+                              : `Hello ${selectedCandidate.fullName}, regarding your ACS HR Services registration: Your submitted UTR (${selectedCandidate.transactionId}) could not be verified (${selectedCandidate.paymentNote}). Please share your payment screenshot to resolve this.`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 underline font-semibold"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Also notify on WhatsApp
+                        </a>
+                      </div>
+                    )}
+
+                    <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2 pt-2">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        disabled={paymentActionLoading !== null}
+                        onClick={() => handleVerifyPayment("reject")}
+                        className="font-semibold gap-1.5 sm:mr-auto"
+                      >
+                        {paymentActionLoading === "reject" ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <XCircle className="h-4 w-4" />
+                        )}
+                        Reject (UTR Mismatch)
+                      </Button>
+
+                      <Button
+                        type="button"
+                        disabled={paymentActionLoading !== null}
+                        onClick={() => handleVerifyPayment("verify")}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5"
+                      >
+                        {paymentActionLoading === "verify" ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4" />
+                        )}
+                        Mark Fee Verified
+                      </Button>
+                    </DialogFooter>
+                  </div>
+                )}
               </DialogContent>
             </Dialog>
           </div>

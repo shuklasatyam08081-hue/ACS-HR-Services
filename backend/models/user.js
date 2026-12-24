@@ -23,9 +23,18 @@ const UserSchema = new mongoose.Schema({
   jobPreference: { type: String, required: true },
   termsAccepted: { type: Boolean, required: true },
   transactionId: { type: String, required: true },
+  paymentStatus: {
+    type: String,
+    enum: ["pending", "verified", "rejected"],
+    default: "pending"
+  },
+  paymentNote: { type: String, default: "" },
+  paymentVerifiedAt: { type: Date, default: null },
   applicationStatus: {
     type: String,
     enum: [
+      "Payment Verification Pending",
+      "Payment Rejected / UTR Mismatch",
       "Registered & Verified",
       "Screened & Matched",
       "Resume Shared with Company",
@@ -33,11 +42,11 @@ const UserSchema = new mongoose.Schema({
       "Interview Scheduled",
       "Selected / Offer Released"
     ],
-    default: "Registered & Verified"
+    default: "Payment Verification Pending"
   },
   statusNote: {
     type: String,
-    default: "Your registration fee of ₹1,000 has been verified. Our HR team is reviewing your profile and sharing it with matching partner companies."
+    default: "Your registration has been submitted. Fee verification (₹1,000 UTR check) is pending and may take a little time. Once verified, further stages will appear here."
   },
   interviewDate: { type: String, default: "" },
   interviewTime: { type: String, default: "" },

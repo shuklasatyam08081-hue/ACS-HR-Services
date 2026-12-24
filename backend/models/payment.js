@@ -8,6 +8,13 @@ const PaymentSchema = new mongoose.Schema(
     mobileNumber: { type: String, required: true },
     transactionId: { type: String, required: true },
     amount: { type: Number, default: 1000 },
+    status: {
+      type: String,
+      enum: ["pending", "verified", "rejected"],
+      default: "pending",
+    },
+    verificationNote: { type: String, default: "" },
+    verifiedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
