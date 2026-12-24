@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect } from "react"
+import Link from "next/link"
 import { useForm, Controller } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
@@ -20,7 +21,45 @@ import {
   RadioGroupItem,
 } from "@/components/ui/radio-group"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { CheckCircle, Loader2, FileText, Upload, X } from "lucide-react"
+import { CheckCircle, CheckCircle2, Loader2, FileText, Upload, X, Mail, ShieldCheck } from "lucide-react"
+
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$/
+const DOB_REGEX = /^\d{4}-\d{2}-\d{2}$/
+
+const formatLocalDate = (date: Date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, "0")
+  const d = String(date.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+const getDobBounds = () => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  const minDate = new Date(today.getFullYear() - 100, today.getMonth(), today.getDate())
+  return {
+    today,
+    min: formatLocalDate(minDate),
+    max: formatLocalDate(yesterday),
+  }
+}
+
+const isValidPastDob = (value: string) => {
+  if (!DOB_REGEX.test(value)) return false
+  const [year, month, day] = value.split("-").map(Number)
+  const parsed = new Date(year, month - 1, day)
+  if (
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return false
+  }
+  const { today } = getDobBounds()
+  const minDate = new Date(today.getFullYear() - 100, today.getMonth(), today.getDate())
+  return parsed < today && parsed >= minDate
+}
 
 const registrationSchema = z.object({
   fullName: z.string().min(2, "Full name is required"),
@@ -31,8 +70,17 @@ const registrationSchema = z.object({
   landlineNumber: z.string().optional(),
   permanentAddress: z.string().min(10, "Permanent address is required"),
   currentAddress: z.string().min(10, "Current address is required"),
-  email: z.string().email("Please enter a valid email address"),
-  dateOfBirth: z.string().min(1, "Date of birth is required"),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(EMAIL_REGEX, "Please enter a valid email address (e.g. name@gmail.com)"),
+  dateOfBirth: z
+    .string()
+    .min(1, "Date of birth is required")
+    .refine(isValidPastDob, {
+      message: "Date of birth must be a valid date before today (within the last 100 years)",
+    }),
   languages: z.string().min(1, "Please mention languages"),
   experienceType: z.enum(["current", "previous", "fresher"], { errorMap: () => ({ message: "Please select experience type" }) }),
   companyName: z.string().optional(),
@@ -51,12 +99,26 @@ type RegistrationFormData = z.infer<typeof registrationSchema>
 export function JobSeekerRegistrationForm() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [submittedMobile, setSubmittedMobile] = useState("")
   const [currentStep, setCurrentStep] = useState(1)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [sameAsPermament, setSameAsPermanent] = useState(false)
   const [resumeFile, setResumeFile] = useState<File | null>(null)
   const [resumeError, setResumeError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Email OTP Verification state
+  const [otpSent, setOtpSent] = useState(false)
+  const [otpValue, setOtpValue] = useState("")
+  const [otpSending, setOtpSending] = useState(false)
+  const [otpVerifying, setOtpVerifying] = useState(false)
+  const [otpCooldown, setOtpCooldown] = useState(0)
+  const [otpMessage, setOtpMessage] = useState<string | null>(null)
+  const [otpError, setOtpError] = useState<string | null>(null)
+  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null)
+  const [emailVerificationToken, setEmailVerificationToken] = useState<string | null>(null)
+
+  const dobBounds = getDobBounds()
 
   const {
     register,
@@ -76,40 +138,122 @@ export function JobSeekerRegistrationForm() {
   const formValues = watch()
   const experienceType = watch("experienceType")
   const permanentAddress = watch("permanentAddress")
+  const emailValue = watch("email") || ""
+  const normalizedEmail = emailValue.trim().toLowerCase()
+  const isEmailFormatValid = EMAIL_REGEX.test(normalizedEmail)
+  const isEmailVerified = Boolean(
+    verifiedEmail && emailVerificationToken && normalizedEmail === verifiedEmail
+  )
 
-  // Load saved details from localStorage on mount
+  // Countdown timer for Resend OTP
+  useEffect(() => {
+    if (otpCooldown <= 0) return
+    const timer = setInterval(() => {
+      setOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [otpCooldown])
+
+  // Clear any legacy saved form draft on mount so every new user starts with a clean form
   useEffect(() => {
     try {
-      const savedData = localStorage.getItem("acs_registration_draft")
-      if (savedData) {
-        const parsed = JSON.parse(savedData)
-        Object.keys(parsed).forEach((key) => {
-          setValue(key as keyof RegistrationFormData, parsed[key], { shouldValidate: false, shouldDirty: false, shouldTouch: false })
-        })
-        if (parsed.permanentAddress && parsed.currentAddress && parsed.permanentAddress === parsed.currentAddress) {
-          setSameAsPermanent(true)
-        }
-      }
-      
-      const savedStep = localStorage.getItem("acs_registration_step")
-      if (savedStep) {
-        setCurrentStep(Number(savedStep))
-      }
+      localStorage.removeItem("acs_registration_draft")
+      localStorage.removeItem("acs_registration_step")
+      localStorage.removeItem("acs_email_verification")
     } catch (e) {
-      console.error("Failed to load draft:", e)
+      console.error("Failed to clear legacy draft:", e)
     }
-  }, [setValue])
+  }, [])
 
-  // Save current details & step to localStorage on changes
+  // Reset verification if user edits email to a different address
   useEffect(() => {
-    if (Object.keys(formValues).length > 0) {
-      localStorage.setItem("acs_registration_draft", JSON.stringify(formValues))
+    if (verifiedEmail && normalizedEmail !== verifiedEmail) {
+      setVerifiedEmail(null)
+      setEmailVerificationToken(null)
+      setOtpSent(false)
+      setOtpValue("")
+      setOtpMessage(null)
     }
-  }, [formValues])
+  }, [normalizedEmail, verifiedEmail])
 
-  useEffect(() => {
-    localStorage.setItem("acs_registration_step", String(currentStep))
-  }, [currentStep])
+  const handleSendOtp = async () => {
+    setOtpError(null)
+    setOtpMessage(null)
+
+    const validEmail = await trigger("email")
+    if (!validEmail || !isEmailFormatValid) {
+      setOtpError("Please enter a valid email address first (e.g. name@gmail.com).")
+      return
+    }
+
+    setOtpSending(true)
+    try {
+      const res = await fetch("/api/email/send-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedEmail }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success) {
+        setOtpSent(true)
+        setOtpValue("")
+        setOtpCooldown(45)
+        setOtpMessage(data.message || "OTP sent! Check your Inbox or Spam folder.")
+      } else {
+        setOtpError(data.message || "Failed to send OTP. Please check your email address.")
+      }
+    } catch (err) {
+      console.error("Send OTP error:", err)
+      setOtpError("Unable to reach server. Please try again.")
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
+  const handleVerifyOtp = async () => {
+    setOtpError(null)
+    setOtpMessage(null)
+
+    const cleanOtp = otpValue.trim()
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setOtpError("Please enter the 6-digit OTP sent to your email.")
+      return
+    }
+
+    setOtpVerifying(true)
+    try {
+      const res = await fetch("/api/email/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedEmail, otp: cleanOtp }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success && data.verificationToken) {
+        setVerifiedEmail(normalizedEmail)
+        setEmailVerificationToken(data.verificationToken)
+        setOtpSent(false)
+        setOtpValue("")
+        setOtpMessage("Email verified successfully!")
+        setValue("email", normalizedEmail, { shouldValidate: true })
+      } else {
+        setOtpError(data.message || "Invalid or expired OTP.")
+      }
+    } catch (err) {
+      console.error("Verify OTP error:", err)
+      setOtpError("Unable to verify OTP. Please try again.")
+    } finally {
+      setOtpVerifying(false)
+    }
+  }
+
+  const handleChangeEmail = () => {
+    setVerifiedEmail(null)
+    setEmailVerificationToken(null)
+    setOtpSent(false)
+    setOtpValue("")
+    setOtpMessage(null)
+    setOtpError(null)
+  }
 
   // Handle "Same as Permanent Address" checkbox
   const handleSameAddress = (checked: boolean) => {
@@ -156,10 +300,25 @@ export function JobSeekerRegistrationForm() {
     if (currentStep === 3) fieldsToValidate = ['education', 'jobPreference', 'termsAccepted'];
     
     const isStepValid = await trigger(fieldsToValidate);
-    if (isStepValid) setCurrentStep(currentStep + 1);
+    if (!isStepValid) return;
+
+    if (currentStep === 1 && !isEmailVerified) {
+      setOtpError("Please verify your email address with OTP before proceeding.");
+      document.getElementById("email")?.focus();
+      return;
+    }
+
+    setCurrentStep(currentStep + 1);
   }
 
   const onSubmit = async (data: RegistrationFormData) => {
+    if (!isEmailVerified || !emailVerificationToken) {
+      setCurrentStep(1)
+      setOtpError("Please verify your email address with OTP before submitting registration.")
+      setSubmitError("Email verification is required to complete registration.")
+      return
+    }
+
     setIsSubmitting(true)
     setSubmitError(null)
     
@@ -167,8 +326,9 @@ export function JobSeekerRegistrationForm() {
       // Use FormData to support file upload
       const formData = new FormData()
       Object.entries(data).forEach(([key, value]) => {
-        formData.append(key, String(value))
+        formData.append(key, key === "email" ? String(value).trim().toLowerCase() : String(value))
       })
+      formData.append("emailVerificationToken", emailVerificationToken)
       if (resumeFile) {
         formData.append("resume", resumeFile)
       }
@@ -182,12 +342,53 @@ export function JobSeekerRegistrationForm() {
       const result = await response.json();
 
       if (response.ok && result.success) {
-        // Clear drafts on successful submit
+        // Clear all form fields & state so the next user starts completely fresh
         localStorage.removeItem("acs_registration_draft")
         localStorage.removeItem("acs_registration_step")
+        localStorage.removeItem("acs_email_verification")
+        reset({
+          fullName: "",
+          fatherName: "",
+          mobileNumber: "",
+          landlineNumber: "",
+          permanentAddress: "",
+          currentAddress: "",
+          email: "",
+          dateOfBirth: "",
+          languages: "",
+          companyName: "",
+          designation: "",
+          currentSalary: "",
+          expectedSalary: "",
+          noticePeriod: "",
+          education: "",
+          jobPreference: "",
+          termsAccepted: false,
+          transactionId: "",
+        })
+        setCurrentStep(1)
+        setResumeFile(null)
+        setResumeError(null)
+        setSameAsPermanent(false)
+        setVerifiedEmail(null)
+        setEmailVerificationToken(null)
+        setOtpSent(false)
+        setOtpValue("")
+        setOtpCooldown(0)
+        setOtpMessage(null)
+        setOtpError(null)
+        if (fileInputRef.current) fileInputRef.current.value = ""
+        setSubmittedMobile(data.mobileNumber)
+        localStorage.setItem("acs_track_mobile", data.mobileNumber)
         setIsSubmitted(true);
       } else {
-        setSubmitError(result.message || "Failed to register. Please try again.");
+        const msg = result.message || "Failed to register. Please try again."
+        if (/verify your email|valid email/i.test(msg)) {
+          handleChangeEmail()
+          setCurrentStep(1)
+          setOtpError(msg)
+        }
+        setSubmitError(msg);
       }
     } catch (error) {
       console.error("Registration error:", error);
@@ -199,19 +400,29 @@ export function JobSeekerRegistrationForm() {
 
   if (isSubmitted) {
     return (
-      <Card className="border-2 border-primary/20">
-        <CardContent className="flex flex-col items-center justify-center py-12">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-            <CheckCircle className="h-8 w-8 text-primary" />
+      <Card className="border-2 border-primary/20 shadow-xl overflow-hidden">
+        <div className="bg-primary/5 p-8 flex flex-col items-center justify-center text-center border-b">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
+            <CheckCircle className="h-10 w-10" />
           </div>
-          <h3 className="text-xl font-semibold text-foreground">Registration Successful!</h3>
-          <p className="mt-2 text-center text-muted-foreground">
-            Thank you for registering with ACS HR Services. Our team will contact you shortly with suitable job opportunities. Your registration number will be shared via email.
+          <h3 className="text-2xl font-bold text-foreground">Registration Successful!</h3>
+          <p className="mt-2 max-w-lg text-muted-foreground text-sm">
+            Thank you for registering with ACS HR Services. Your profile has been added to our active placement database with verified status.
           </p>
-          <p className="mt-4 text-center text-sm text-muted-foreground font-medium">
-            Registration Fee: ₹1000 (if not already paid)
-          </p>
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-4 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+            ₹1,000 Registration Verified • Active Search
+          </div>
+        </div>
+
+        <CardContent className="flex flex-col sm:flex-row items-center justify-center gap-4 py-8 px-6 bg-card">
+          <Button asChild size="lg" className="w-full sm:w-auto font-semibold">
+            <Link href={`/track?mobile=${encodeURIComponent(submittedMobile)}`}>
+              Track Your Application Live 🚀
+            </Link>
+          </Button>
           <Button
+            variant="outline"
+            size="lg"
             onClick={() => {
               setIsSubmitted(false)
               reset()
@@ -219,7 +430,7 @@ export function JobSeekerRegistrationForm() {
               setResumeFile(null)
               setSameAsPermanent(false)
             }}
-            className="mt-6"
+            className="w-full sm:w-auto"
           >
             Register Another Candidate
           </Button>
@@ -231,10 +442,10 @@ export function JobSeekerRegistrationForm() {
   return (
     <div className="w-full max-w-4xl">
       <Card className="border-2">
-        <CardHeader>
+        <CardHeader className="p-4 sm:p-6">
           <div className="flex items-center gap-3">
-            <FileText className="h-6 w-6 text-primary" />
-            <div>
+            <FileText className="h-6 w-6 text-primary shrink-0" />
+            <div className="min-w-0">
               <CardTitle>Job Seeker Registration</CardTitle>
               <CardDescription>
                 Step {currentStep} of 4 - Complete all fields and pay the registration fee
@@ -242,7 +453,7 @@ export function JobSeekerRegistrationForm() {
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-8">
             {/* Step 1: Personal Information */}
             {currentStep >= 1 && (
@@ -254,6 +465,7 @@ export function JobSeekerRegistrationForm() {
                     <Label htmlFor="fullName">Candidate Full Name *</Label>
                     <Input
                       id="fullName"
+                      autoComplete="name"
                       placeholder="John Doe"
                       {...register("fullName")}
                       className={errors.fullName ? "border-destructive" : ""}
@@ -266,6 +478,7 @@ export function JobSeekerRegistrationForm() {
                     <Label htmlFor="fatherName">Father's Name *</Label>
                     <Input
                       id="fatherName"
+                      autoComplete="off"
                       placeholder="Father's Full Name"
                       {...register("fatherName")}
                       className={errors.fatherName ? "border-destructive" : ""}
@@ -277,20 +490,38 @@ export function JobSeekerRegistrationForm() {
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <Label>Gender *</Label>
                     <Controller
                       name="gender"
                       control={control}
                       render={({ field }) => (
-                        <RadioGroup value={field.value} onValueChange={field.onChange} className="flex flex-col sm:flex-row gap-4 sm:gap-6 mt-2">
-                          <Label htmlFor="male" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                            <RadioGroupItem value="male" id="male" />
-                            <span className="font-normal text-base">Male</span>
+                        <RadioGroup
+                          value={field.value}
+                          onValueChange={field.onChange}
+                          className="grid grid-cols-2 gap-2.5"
+                        >
+                          <Label
+                            htmlFor="male"
+                            className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                              field.value === "male"
+                                ? "border-primary bg-primary/5 text-foreground"
+                                : "border-input hover:bg-secondary/50"
+                            }`}
+                          >
+                            <RadioGroupItem value="male" id="male" className="h-4 w-4 shrink-0" />
+                            <span className="font-medium text-sm">Male</span>
                           </Label>
-                          <Label htmlFor="female" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                            <RadioGroupItem value="female" id="female" />
-                            <span className="font-normal text-base">Female</span>
+                          <Label
+                            htmlFor="female"
+                            className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                              field.value === "female"
+                                ? "border-primary bg-primary/5 text-foreground"
+                                : "border-input hover:bg-secondary/50"
+                            }`}
+                          >
+                            <RadioGroupItem value="female" id="female" className="h-4 w-4 shrink-0" />
+                            <span className="font-medium text-sm">Female</span>
                           </Label>
                         </RadioGroup>
                       )}
@@ -300,20 +531,38 @@ export function JobSeekerRegistrationForm() {
                     )}
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <Label>Marital Status *</Label>
                     <Controller
                       name="maritalStatus"
                       control={control}
                       render={({ field }) => (
-                        <RadioGroup value={field.value} onValueChange={field.onChange} className="flex flex-col sm:flex-row gap-4 sm:gap-6 mt-2">
-                          <Label htmlFor="married" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                            <RadioGroupItem value="married" id="married" />
-                            <span className="font-normal text-base">Married</span>
+                        <RadioGroup
+                          value={field.value}
+                          onValueChange={field.onChange}
+                          className="grid grid-cols-2 gap-2.5"
+                        >
+                          <Label
+                            htmlFor="married"
+                            className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                              field.value === "married"
+                                ? "border-primary bg-primary/5 text-foreground"
+                                : "border-input hover:bg-secondary/50"
+                            }`}
+                          >
+                            <RadioGroupItem value="married" id="married" className="h-4 w-4 shrink-0" />
+                            <span className="font-medium text-sm">Married</span>
                           </Label>
-                          <Label htmlFor="unmarried" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                            <RadioGroupItem value="unmarried" id="unmarried" />
-                            <span className="font-normal text-base">Unmarried</span>
+                          <Label
+                            htmlFor="unmarried"
+                            className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                              field.value === "unmarried"
+                                ? "border-primary bg-primary/5 text-foreground"
+                                : "border-input hover:bg-secondary/50"
+                            }`}
+                          >
+                            <RadioGroupItem value="unmarried" id="unmarried" className="h-4 w-4 shrink-0" />
+                            <span className="font-medium text-sm">Unmarried</span>
                           </Label>
                         </RadioGroup>
                       )}
@@ -330,6 +579,7 @@ export function JobSeekerRegistrationForm() {
                     <Input
                       id="mobileNumber"
                       type="tel"
+                      autoComplete="tel"
                       placeholder="+91 98765 43210"
                       {...register("mobileNumber")}
                       className={errors.mobileNumber ? "border-destructive" : ""}
@@ -343,6 +593,7 @@ export function JobSeekerRegistrationForm() {
                     <Input
                       id="landlineNumber"
                       type="tel"
+                      autoComplete="tel"
                       placeholder="+91 522 XXXX XXXX"
                       {...register("landlineNumber")}
                     />
@@ -351,16 +602,104 @@ export function JobSeekerRegistrationForm() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="email">Email ID (In Capital Letter) *</Label>
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="JOHNDOE@EMAIL.COM"
-                      {...register("email")}
-                      className={errors.email ? "border-destructive" : ""}
-                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="email">Email ID (OTP Verified) *</Label>
+                      {isEmailVerified && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                          <ShieldCheck className="h-3 w-3" /> Verified
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-col min-[380px]:flex-row gap-2">
+                      <Input
+                        id="email"
+                        type="email"
+                        autoComplete="email"
+                        placeholder="yourname@gmail.com"
+                        readOnly={isEmailVerified}
+                        {...register("email")}
+                        className={`${errors.email ? "border-destructive" : isEmailVerified ? "border-emerald-500/50 bg-emerald-500/5" : ""}`}
+                      />
+                      {isEmailVerified ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={handleChangeEmail}
+                          className="shrink-0 text-xs"
+                        >
+                          Change
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={handleSendOtp}
+                          disabled={otpSending || otpCooldown > 0 || !isEmailFormatValid}
+                          className="shrink-0 text-xs font-semibold"
+                        >
+                          {otpSending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : otpCooldown > 0 ? (
+                            `${otpCooldown}s`
+                          ) : otpSent ? (
+                            "Resend"
+                          ) : (
+                            <>
+                              <Mail className="h-3.5 w-3.5 mr-1" />
+                              Send OTP
+                            </>
+                          )}
+                        </Button>
+                      )}
+                    </div>
+
                     {errors.email && (
                       <p className="text-sm text-destructive">{errors.email.message}</p>
+                    )}
+
+                    {/* OTP Entry Box */}
+                    {otpSent && !isEmailVerified && (
+                      <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-2 mt-2">
+                        <Label htmlFor="emailOtp" className="text-xs font-semibold text-foreground">
+                          Enter 6-digit OTP sent to {normalizedEmail}
+                        </Label>
+                        <div className="flex flex-col min-[380px]:flex-row gap-2">
+                          <Input
+                            id="emailOtp"
+                            name="emailOtp"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            placeholder="123456"
+                            value={otpValue}
+                            onChange={(e) => setOtpValue(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                            className="font-mono tracking-widest text-center bg-background"
+                          />
+                          <Button
+                            type="button"
+                            onClick={handleVerifyOtp}
+                            disabled={otpVerifying || otpValue.length !== 6}
+                            className="shrink-0 text-xs font-semibold"
+                          >
+                            {otpVerifying ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                            )}
+                            Verify
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {otpMessage && !otpError && (
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {otpMessage}
+                      </p>
+                    )}
+                    {otpError && (
+                      <p className="text-xs font-medium text-destructive">{otpError}</p>
                     )}
                   </div>
                   <div className="space-y-2">
@@ -368,6 +707,9 @@ export function JobSeekerRegistrationForm() {
                     <Input
                       id="dateOfBirth"
                       type="date"
+                      autoComplete="bday"
+                      min={dobBounds.min}
+                      max={dobBounds.max}
                       {...register("dateOfBirth")}
                       className={errors.dateOfBirth ? "border-destructive" : ""}
                     />
@@ -382,6 +724,7 @@ export function JobSeekerRegistrationForm() {
                   <Label htmlFor="permanentAddress">Permanent Address *</Label>
                   <Textarea
                     id="permanentAddress"
+                    autoComplete="street-address"
                     placeholder="Street, City, State, Postal Code"
                     rows={2}
                     {...register("permanentAddress", {
@@ -396,24 +739,25 @@ export function JobSeekerRegistrationForm() {
 
                 {/* Current Address with "Same as Permanent" checkbox */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label htmlFor="currentAddress">Current Address *</Label>
                     <label
                       htmlFor="sameAsPermanent"
-                      className="flex items-center gap-2 cursor-pointer select-none text-sm text-muted-foreground hover:text-foreground transition-colors"
+                      className="flex items-center gap-2 cursor-pointer select-none text-xs sm:text-sm text-muted-foreground hover:text-foreground transition-colors"
                     >
                       <input
                         type="checkbox"
                         id="sameAsPermanent"
                         checked={sameAsPermament}
                         onChange={(e) => handleSameAddress(e.target.checked)}
-                        className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+                        className="h-4 w-4 shrink-0 rounded border-border accent-primary cursor-pointer"
                       />
                       Same as Permanent Address
                     </label>
                   </div>
                   <Textarea
                     id="currentAddress"
+                    autoComplete="street-address"
                     placeholder="Street, City, State, Postal Code"
                     rows={2}
                     {...register("currentAddress")}
@@ -429,6 +773,7 @@ export function JobSeekerRegistrationForm() {
                   <Label htmlFor="languages">Language Knowledge *</Label>
                   <Input
                     id="languages"
+                    autoComplete="off"
                     placeholder="e.g., English, Hindi, Marathi"
                     {...register("languages")}
                     className={errors.languages ? "border-destructive" : ""}
@@ -440,7 +785,7 @@ export function JobSeekerRegistrationForm() {
 
                 {/* CV / Resume Upload */}
                 <div className="space-y-2">
-                  <Label>Upload CV / Resume <span className="text-muted-foreground font-normal">(Optional — PDF, DOC, DOCX · Max 5MB)</span></Label>
+                  <Label htmlFor="resumeUpload">Upload CV / Resume <span className="text-muted-foreground font-normal">(Optional — PDF, DOC, DOCX · Max 5MB)</span></Label>
                   <div
                     onClick={() => fileInputRef.current?.click()}
                     className={`relative flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors
@@ -449,6 +794,8 @@ export function JobSeekerRegistrationForm() {
                   >
                     <input
                       ref={fileInputRef}
+                      id="resumeUpload"
+                      name="resume"
                       type="file"
                       accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                       className="hidden"
@@ -495,24 +842,49 @@ export function JobSeekerRegistrationForm() {
               <div className="space-y-6 pb-6 border-b last:border-b-0">
                 <h3 className="text-lg font-semibold text-foreground">Employment Details</h3>
 
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <Label>Job Experience *</Label>
                   <Controller
                     name="experienceType"
                     control={control}
                     render={({ field }) => (
-                      <RadioGroup value={field.value} onValueChange={field.onChange} className="flex flex-col sm:flex-row gap-4 sm:gap-6 mt-2">
-                        <Label htmlFor="current" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                          <RadioGroupItem value="current" id="current" />
-                          <span className="font-normal text-base">Currently Employed</span>
+                      <RadioGroup
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                      >
+                        <Label
+                          htmlFor="current"
+                          className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                            field.value === "current"
+                              ? "border-primary bg-primary/5 text-foreground"
+                              : "border-input hover:bg-secondary/50"
+                          }`}
+                        >
+                          <RadioGroupItem value="current" id="current" className="h-4 w-4 shrink-0" />
+                          <span className="font-medium text-sm">Currently Employed</span>
                         </Label>
-                        <Label htmlFor="previous" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                          <RadioGroupItem value="previous" id="previous" />
-                          <span className="font-normal text-base">Previously Employed</span>
+                        <Label
+                          htmlFor="previous"
+                          className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                            field.value === "previous"
+                              ? "border-primary bg-primary/5 text-foreground"
+                              : "border-input hover:bg-secondary/50"
+                          }`}
+                        >
+                          <RadioGroupItem value="previous" id="previous" className="h-4 w-4 shrink-0" />
+                          <span className="font-medium text-sm">Previously Employed</span>
                         </Label>
-                        <Label htmlFor="fresher" className="flex items-center space-x-3 cursor-pointer p-2 -ml-2 rounded-md hover:bg-secondary/50 active:bg-secondary/80">
-                          <RadioGroupItem value="fresher" id="fresher" />
-                          <span className="font-normal text-base">Fresher</span>
+                        <Label
+                          htmlFor="fresher"
+                          className={`flex items-center gap-2.5 cursor-pointer rounded-lg border px-3 py-2.5 transition-colors ${
+                            field.value === "fresher"
+                              ? "border-primary bg-primary/5 text-foreground"
+                              : "border-input hover:bg-secondary/50"
+                          }`}
+                        >
+                          <RadioGroupItem value="fresher" id="fresher" className="h-4 w-4 shrink-0" />
+                          <span className="font-medium text-sm">Fresher</span>
                         </Label>
                       </RadioGroup>
                     )}
@@ -523,11 +895,12 @@ export function JobSeekerRegistrationForm() {
                 </div>
 
                 {experienceType !== "fresher" && (
-                  <div className="grid gap-4 space-y-4">
+                  <div className="grid gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="companyName">Employer/Company Name</Label>
                       <Input
                         id="companyName"
+                        autoComplete="organization"
                         placeholder="Company Name"
                         {...register("companyName")}
                       />
@@ -536,6 +909,7 @@ export function JobSeekerRegistrationForm() {
                       <Label htmlFor="designation">Designation</Label>
                       <Input
                         id="designation"
+                        autoComplete="organization-title"
                         placeholder="Job Title"
                         {...register("designation")}
                       />

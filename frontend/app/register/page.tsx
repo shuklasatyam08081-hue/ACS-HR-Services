@@ -127,7 +127,7 @@ export default function RegistrationPage() {
                 </a>
                 <a
                   href="mailto:amitacs2023@gmail.com"
-                  className="inline-flex h-14 items-center justify-center px-8 rounded-lg border-2 border-primary-foreground/40 text-primary-foreground hover:bg-primary-foreground hover:text-primary shadow-lg transition-all hover:scale-105 font-bold"
+                  className="inline-flex h-14 items-center justify-center px-4 sm:px-8 text-sm sm:text-base rounded-lg border-2 border-primary-foreground/40 text-primary-foreground hover:bg-primary-foreground hover:text-primary shadow-lg transition-all hover:scale-105 font-bold"
                 >
                   Email: amitacs2023@gmail.com
                 </a>

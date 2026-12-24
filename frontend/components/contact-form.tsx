@@ -118,6 +118,7 @@ export function ContactForm() {
               <Label htmlFor="name">Full Name *</Label>
               <Input
                 id="name"
+                autoComplete="name"
                 placeholder="John Doe"
                 {...register("name")}
                 className={errors.name ? "border-destructive" : ""}
@@ -131,6 +132,7 @@ export function ContactForm() {
               <Input
                 id="email"
                 type="email"
+                autoComplete="email"
                 placeholder="john@company.com"
                 {...register("email")}
                 className={errors.email ? "border-destructive" : ""}
@@ -147,6 +149,7 @@ export function ContactForm() {
               <Input
                 id="phone"
                 type="tel"
+                autoComplete="tel"
                 placeholder="+91 98765 43210"
                 {...register("phone")}
                 className={errors.phone ? "border-destructive" : ""}
@@ -159,6 +162,7 @@ export function ContactForm() {
               <Label htmlFor="company">Company Name *</Label>
               <Input
                 id="company"
+                autoComplete="organization"
                 placeholder="Your Company"
                 {...register("company")}
                 className={errors.company ? "border-destructive" : ""}
@@ -172,10 +176,11 @@ export function ContactForm() {
           <div className="space-y-2">
             <Label htmlFor="service">Service Interested In *</Label>
             <Select
+              name="service"
               value={selectedService}
               onValueChange={(value) => setValue("service", value)}
             >
-              <SelectTrigger className={errors.service ? "border-destructive" : ""}>
+              <SelectTrigger id="service" className={errors.service ? "border-destructive" : ""}>
                 <SelectValue placeholder="Select a service" />
               </SelectTrigger>
               <SelectContent>
@@ -195,6 +200,7 @@ export function ContactForm() {
             <Label htmlFor="message">Your Message *</Label>
             <Textarea
               id="message"
+              autoComplete="off"
               placeholder="Tell us about your HR needs, challenges, or questions..."
               rows={5}
               {...register("message")}

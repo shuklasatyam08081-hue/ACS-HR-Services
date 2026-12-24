@@ -542,7 +542,6 @@ html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
   .cursor-spotlight { display: none !important; }
   img:hover { transform: none !important; filter: none !important; }
   .card:hover, [class*='Card']:hover { transform: none !important; }
-  button, a, [role='button'] { min-height: 44px; }
 }
 
 /* Shrink orbs on small screens */
@@ -550,12 +549,6 @@ html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
   .orb-1 { width: 200px !important; height: 200px !important; }
   .orb-2 { width: 160px !important; height: 160px !important; }
   .orb-3 { width: 120px !important; height: 120px !important; }
-}
-
-/* Fluid headings on tiny screens */
-@media (max-width: 480px) {
-  h1 { font-size: clamp(1.75rem, 9vw, 3rem) !important; line-height: 1.15 !important; }
-  h2 { font-size: clamp(1.35rem, 7vw, 2.25rem) !important; line-height: 1.2 !important; }
 }
 
 /* Select dropdowns: full width on mobile */

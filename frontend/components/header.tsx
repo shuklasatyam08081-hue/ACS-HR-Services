@@ -13,6 +13,7 @@ const navigation = [
   { name: "Services", href: "/services" },
   { name: "Jobs", href: "/jobs" },
   { name: "Register", href: "/register" },
+  { name: "Track Status", href: "/track" },
   { name: "Contact", href: "/contact" },
 ]
 

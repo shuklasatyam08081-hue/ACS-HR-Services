@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -356,6 +357,11 @@ export default function AdminJobsPage() {
 
   return (
     <div className="container mx-auto py-12 px-4">
+      <div className="mb-4">
+        <Link href="/admin" className="text-sm text-primary hover:underline font-semibold inline-flex items-center gap-1">
+          ← Go to Master Admin (Candidate Tracking & Status)
+        </Link>
+      </div>
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-3xl font-bold">Manage Job Listings</h1>
         {view === "list" && (

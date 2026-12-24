@@ -134,6 +134,11 @@ export default function JobsPage() {
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                id="jobSearch"
+                name="jobSearch"
+                type="search"
+                autoComplete="off"
+                aria-label="Search jobs, companies, or keywords"
                 placeholder="Search jobs, companies, or keywords..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -145,7 +150,7 @@ export default function JobsPage() {
             {/* Filter Dropdowns */}
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3">
               <Select value={selectedDepartment} onValueChange={setSelectedDepartment}>
-                <SelectTrigger className="w-full sm:w-[180px]">
+                <SelectTrigger id="filterDepartment" aria-label="Filter by department" className="w-full sm:w-[180px]">
                   <SelectValue placeholder="Department" />
                 </SelectTrigger>
                 <SelectContent>
@@ -158,7 +163,7 @@ export default function JobsPage() {
               </Select>
 
               <Select value={selectedType} onValueChange={setSelectedType}>
-                <SelectTrigger className="w-full sm:w-[140px]">
+                <SelectTrigger id="filterJobType" aria-label="Filter by job type" className="w-full sm:w-[140px]">
                   <SelectValue placeholder="Job Type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -171,7 +176,7 @@ export default function JobsPage() {
               </Select>
 
               <Select value={selectedLocation} onValueChange={setSelectedLocation}>
-                <SelectTrigger className="w-full sm:w-[180px] col-span-2 sm:col-span-1">
+                <SelectTrigger id="filterLocation" aria-label="Filter by location" className="w-full sm:w-[180px] col-span-2 sm:col-span-1">
                   <SelectValue placeholder="Location" />
                 </SelectTrigger>
                 <SelectContent>

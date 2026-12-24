@@ -18,9 +18,10 @@ const navigation = {
   ],
   resources: [
     { name: "Job Openings", href: "/jobs" },
-    { name: "Register as Candidate", href: "/contact" },
-    { name: "HR Insights", href: "#" },
-    { name: "FAQ", href: "#" },
+    { name: "Register as Candidate", href: "/register" },
+    { name: "Track Application", href: "/track" },
+    { name: "HR Insights", href: "/services" },
+    { name: "FAQ", href: "/about" },
   ],
 }
 
@@ -119,9 +120,15 @@ export function Footer() {
             <p className="text-sm text-muted-foreground">
               &copy; {new Date().getFullYear()} ACS HR Services (Anshuman Consultancy Services). All rights reserved.
             </p>
-            <a href="https://www.anshumanconsultancy.com" target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline">
-              www.anshumanconsultancy.com
-            </a>
+            <div className="flex items-center gap-3">
+              <a href="https://acshrservices.in" target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline">
+                www.acshrservices.in
+              </a>
+              <span className="text-muted-foreground/40">•</span>
+              <Link href="/admin" className="text-xs text-muted-foreground/60 hover:text-foreground inline-flex items-center gap-1 transition-colors">
+                🔒🔒
+              </Link>
+            </div>
           </div>
           <div className="flex items-center gap-4">
             {socialLinks.map((item) => (
